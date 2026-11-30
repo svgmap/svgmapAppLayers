@@ -33,6 +33,9 @@ var selInfo, geojson;
 
 var dataList, twarn , tinfo, tdata, clearDate;
 
+const autoUpdateInterval = 60 * 1000; // 自動更新間隔(ms)
+let autoUpdating = false; // 更新処理中かどうか
+
 var wcodeKeys={
 	"51":"red", // 津波警報
 	"52":"purple", // 大津波警報
@@ -84,12 +87,77 @@ addEventListener("layerWebAppReady", async function(){
 	selInfo = await getJson(selInfoURL);
 	geojson = await getJson(geojsonURL);
 
+	svgImageProps.isClickable ={value:true, hilightStrokeStyle:{}};
+
+	buildLegend(document.getElementById("legend"));
+
+	setInterval(autoUpdate, autoUpdateInterval);
+
+	await refresh();
+});
+
+async function autoUpdate(){
+	// 自動更新がOFFの場合、または前回の更新が終わっていない場合は更新しない
+	if ( !autoUpdateCheck.checked || autoUpdating ){
+		return;
+	}
+	autoUpdating = true;
+	try {
+		await refresh();
+	} catch (error) {
+		console.error("autoUpdate failed:", error);
+	} finally {
+		autoUpdating = false;
+	}
+}
+
+// 津波情報の一覧を取り直して、表示中の情報を描き直す
+async function refresh(){
+	// 表示中の情報（種類のラジオボタンと、セレクトボックスで選んでいる報）を覚えておく
+	const checkedRadio = document.querySelector('input[name="tdm"]:checked');
+	const catIdx = checkedRadio ? Number(checkedRadio.id.replace("tdm_","")) : 0;
+	const prevWarn = getSelectedReport(0, twarn);
+	const prevInfo = getSelectedReport(1, tinfo);
+
+	await loadDataList();
+	initTtable();
+
+	// 覚えておいた報を選び直す（最新の報を選んでいた場合は、新しい最新の報になる）
+	restoreSelectedReport(0, twarn, prevWarn);
+	restoreSelectedReport(1, tinfo, prevInfo);
+	await showInfo(catIdx);
+
+	// 最終更新日時（このレイヤーがデータを取得・描画した時刻）を表示する
+	const formatOptions = { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" };
+	lastUpdated.innerText = `（最終更新：${new Date().toLocaleString("ja-JP", formatOptions)}）`;
+}
+
+// セレクトボックスで選んでいる報を返す（最新の報を選んでいる場合は null）
+function getSelectedReport(idx, log){
+	const tsel = document.getElementById(`tdh_${idx}`);
+	if ( !tsel || tsel.selectedIndex <= 0 ){
+		return null;
+	}
+	return log[tsel.selectedIndex];
+}
+
+// 作り直したセレクトボックスで、前に選んでいた報（発表日時とタイトルで判定）を選び直す
+function restoreSelectedReport(idx, log, prevReport){
+	if ( !prevReport ){
+		return;
+	}
+	const newIndex = log.findIndex(l => l.rdt == prevReport.rdt && l.ttl == prevReport.ttl);
+	if ( newIndex >= 0 ){
+		document.getElementById(`tdh_${idx}`).selectedIndex = newIndex;
+	}
+}
+
+// 津波情報の一覧(list.json)と解除日時(clearweb.json)を取得し、警報・注意報(twarn)と情報(tinfo)に分ける
+async function loadDataList(){
 	dataList = await getJson(dataListURL , true);
 	clearDate = await getJson(clearURL , true);
 	console.log("clearDate:",clearDate);
 	
-	svgImageProps.isClickable ={value:true, hilightStrokeStyle:{}};
-
 	twarn =[{ttl:"津波注意報 : 解除",rdt:clearDate.w}];
 	tinfo =[];
 	for ( var dat of dataList ){
@@ -102,13 +170,7 @@ addEventListener("layerWebAppReady", async function(){
 	}
 	twarn.sort((a, b) => new Date(b.rdt).getTime() - new Date(a.rdt).getTime());
 	tinfo.sort((a, b) => new Date(b.rdt).getTime() - new Date(a.rdt).getTime());
-	console.log("onload:",selInfo,geojson,twarn, tinfo);
-
-	initTtable();
-
-	showInfo(0,'warn')
-	buildLegend(document.getElementById("legend"));
-});
+}
 
 
 async function showInfo(catIdx, cat){
@@ -119,9 +181,9 @@ async function showInfo(catIdx, cat){
 	var logIdx = tsel.selectedIndex
 	var dat;
 	if ( catIdx ==0){ // twarn 最新0
-		dat=showTwarn(twarn[logIdx]);
+		dat=await showTwarn(twarn[logIdx]);
 	} else if (catIdx == 1){ // tinfo 最新0
-		dat=showTinfo(tinfo[logIdx]);
+		dat=await showTinfo(tinfo[logIdx]);
 	}
 }
 
@@ -294,7 +356,7 @@ function parse6709(str){
 
 async function showTinfo(dat){
 	console.log("info:");
-	showTwarn(dat);
+	await showTwarn(dat);
 	/**
 	var dataJson = await getJson(new URL(dat.json, dataListURL).href);
 	console.log("info:",dataJson);
@@ -384,6 +446,7 @@ function buildLegend(targetDiv){
 <h4>気象庁　津波レイヤー</h4>
 <div style="font-size:10px">出典：<a href="https://www.jma.go.jp/bosai/map.html#4/28.684/138.46/&elem=warn&contents=tsunami" target="_blank">気象庁ホームページ　津波情報</a>を加工して作成</div>
 <table id="ttable"><tr><td>　</td></tr><tr><td>　</td></tr><tr><td>　</td></tr><tr><td>　</td></tr><tr><td>　</td></tr></table>
+<div style="font-size:12px"><input id="autoUpdateCheck" type="checkbox" checked autocomplete="off"></input><label for="autoUpdateCheck">自動更新<span id="lastUpdated"></span></label></div>
 <br>
 <div id="legend" style="font-size:12px;display: flex;">凡例:</div>
 </body>
