@@ -50,6 +50,9 @@ var metaDict = ["土砂災害","浸水","洪水","name","enName","code"];
 const currentBaseURL = "https://www.jma.go.jp/";
 let baseURL = currentBaseURL;
 
+const autoUpdateInterval = 60 * 1000; // 自動更新間隔(ms)
+let autoUpdating = false; // 更新処理中かどうか
+
 
 addEventListener("layerWebAppReady", async function(){
 	showHanrei();
@@ -60,7 +63,25 @@ addEventListener("layerWebAppReady", async function(){
 	//svgMapGIStool.drawGeoJson(mapJson,layerID,"blue",5,"blue");
 	console.log(mapJson);
 	await changeCat();
+
+	// 1分ごとの定期更新
+	setInterval(autoUpdate, autoUpdateInterval);
 });
+
+async function autoUpdate(){
+	// 自動更新がOFFの場合や、過去の災害記録を表示中(baseURLが切り替えられている)の場合、前回の更新が終わっていない場合は更新しない
+	if ( !autoUpdateCheck.checked || baseURL !== currentBaseURL || autoUpdating ){
+		return;
+	}
+	autoUpdating = true;
+	try {
+		await updateKikendoMap(catSel.value);
+	} catch (error) {
+		console.error("autoUpdate failed:", error);
+	} finally {
+		autoUpdating = false;
+	}
+}
 
 function changeBaseURL(url){
 	if ( url ){
@@ -103,7 +124,12 @@ function changeCat(){
 }
 
 async function updateKikendoMap(cat){
+	const targetBaseURL = baseURL;
 	var kds = await loadJSON(`${baseURL}bosai/warning_level/data/warning_level.json?dt=${new Date().getTime()}`);
+	// 取得中に過去の災害記録で表示する日時(baseURL)が切り替えられた場合は、古いデータなので描画しない
+	if ( targetBaseURL !== baseURL ){
+		return;
+	}
 	getAreaValue( kds)
 	console.log(kds);
 	clearFill(mapJson);
@@ -139,6 +165,10 @@ async function updateKikendoMap(cat){
 	removeChildren(tgtParent);
 	svgMapGIStool.drawGeoJson(mapJson,layerID,"blue",5,"blue","p0","poi","",tgtParent,metaDict);//
 	svgMap.refreshScreen();
+
+	// 最終更新日時（このレイヤーがデータを取得・描画した時刻）を表示する
+	const formatOptions = { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" };
+	lastUpdated.innerText = `（最終更新：${new Date().toLocaleString("ja-JP", formatOptions)}）`;
 }
 
 function clearFill(mapJson){
@@ -209,6 +239,7 @@ function removeChildren(ele){
 	<option value="flood" >洪水</option>
 </select>
 <input type="button" onclick="changeCat()" value="更新"></input>
+<div style="font-size:12px"><input id="autoUpdateCheck" type="checkbox" checked autocomplete="off"></input><label for="autoUpdateCheck">自動更新<span id="lastUpdated"></span></label></div>
 <div id="hanreiDiv" style="font-size:10px"></div>
 </body>
 </html>
