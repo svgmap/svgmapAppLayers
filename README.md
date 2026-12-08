@@ -7,4 +7,4 @@ Please refer to Container.svg for the referencing of stored layers.
 
 ## Contributing
 
-Pull requests are welcome! Before submitting or merging a PR, please ensure your branch is up to date with the latest `main` branch.
+Pull requests are welcome! Before submitting or merging a PR, please ensure your branch is up to date with the latest `main` branch and passes the required status check (`PR Check`).
