@@ -33,7 +33,7 @@ var damJsonBaseURL;
 var tilePoints = 100;
 var colorEvaluatorCol;
 
-const autoUpdateInterval = 300000; // 自動更新間隔(ms)
+const autoUpdateInterval = 600000; // 自動更新間隔(ms)
 var autoUpdating = false; // 更新処理中かどうか
 
 addEventListener("layerWebAppReady",async function(){

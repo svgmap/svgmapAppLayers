@@ -46,7 +46,7 @@ let afVolcanos={}; // 降灰火山の詳細情報
 let startTimes; // 降灰予報の時間に対し、各火山の該当する情報へのリンク情報
 let irregularVKey = null; // 臨時情報を表示中の火山のコード（定時予報の表示中はnull）
 
-const autoUpdateInterval = 60 * 1000; // 自動更新間隔(ms)
+const autoUpdateInterval = 10 * 60 * 1000; // 自動更新間隔(ms)
 let autoUpdating = false;
 
 addEventListener("layerWebAppReady", async function(){
