@@ -26,17 +26,35 @@ var tBase="bosai/typhoon/data/";
 
 var tt="prob50kt/targetTimes.json";
 
+const autoUpdateInterval = 60 * 1000; // 自動更新間隔(ms)
+let autoUpdating = false; // 更新処理中かどうか
+
 addEventListener("layerWebAppReady", async function(){
+	setInterval(autoUpdate, autoUpdateInterval);
+
 	drawTyphoonMap();
 });
 
+async function autoUpdate(){
+	// 自動更新がOFFの場合や、過去の災害記録を表示中(baseURLが切り替えられている)の場合、前回の更新が終わっていない場合は更新しない
+	if ( !autoUpdateCheck.checked || baseURL !== currentBaseURL || autoUpdating ){
+		return;
+	}
+	autoUpdating = true;
+	try {
+		await drawTyphoonMap();
+	} catch (error) {
+		console.error("autoUpdate failed:", error);
+	} finally {
+		autoUpdating = false;
+	}
+}
+
 async function drawTyphoonMap(){
-	removeChildren("pastTracks");
-	removeChildren("areas");
-	removeChildren("icons");
+	const targetBaseURL = baseURL;
 	var tindex = await getJson(baseURL+tBase+"targetTc.json");
-	drawPastTrack();
-	captionInfo=[];
+	var pastTrack = await getJson(baseURL+tBase+"pastTracks.json");
+	var typhoons = [];
 	for (var tp of tindex){ // categoryがTDは熱帯低気圧？ STSが台風？ typhoonNumberがnnnnというのが台風 "a,b,"などが熱帯低気圧
 		var tpId = tp.tropicalCyclone; // 
 		var tcource = await getJson(baseURL+tBase+tpId+"/forecast.json"); // 予報円・経路
@@ -44,14 +62,34 @@ async function drawTyphoonMap(){
 		console.log("tp:",tp," ID:",tpId);
 		console.log(" == cource:",tcource);
 		console.log(" == tinfo:",tinfo);
-		drawTyphoon(tcource,tinfo);
-		prepareTyphoonCaptions(tcource,  tinfo);
+		typhoons.push({tcource, tinfo});
+	}
+
+	// 取得中に過去の災害記録で表示する日時(baseURL)が切り替えられた場合は、古いデータなので描画しない
+	if ( targetBaseURL !== baseURL ){
+		return;
+	}
+
+	// 既存のDOM要素を削除してから再描画する
+	removeChildren("pastTracks");
+	removeChildren("areas");
+	removeChildren("icons");
+	removeChildren("captions");
+	drawPastTrack(pastTrack);
+	captionInfo=[];
+	for (var typhoon of typhoons){
+		drawTyphoon(typhoon.tcource, typhoon.tinfo);
+		prepareTyphoonCaptions(typhoon.tcource, typhoon.tinfo);
 	}
 	svgMap.refreshScreen();
 	if ( svgImageProps.hash.indexOf("caption")>=0){
 		toggleTextBtn.checked = true;
 		toggleTyphoonText();
 	}
+
+	// 最終更新日時（このレイヤーがデータを取得・描画した時刻）を表示する
+	const formatOptions = { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" };
+	lastUpdated.innerText = `（最終更新：${new Date().toLocaleString("ja-JP", formatOptions)}）`;
 }
 
 function changeBaseURL(url){
@@ -98,8 +136,7 @@ function drawTrack(track,lineWidth,isPast){
 	
 }
 
-async function drawPastTrack(){
-	var pastTrack = await getJson(baseURL+tBase+"pastTracks.json");
+function drawPastTrack(pastTrack){
 	for ( var i = 0 ; i < pastTrack.length ; i++ ){
 		drawTrack(pastTrack[i].track1,0.5,true);
 	}
@@ -396,7 +433,7 @@ function drawGeoJson(json,parentId){
 }
 
 async function getJson(url){
-	var dt = getDateStr(new Date(),10);
+	var dt = getDateStr(new Date(),1);
 	var response = await fetch(url+"?time="+dt);
 	var json = await response.json();
 	return ( json );
@@ -589,6 +626,11 @@ function toggleTyphoonText(){
 	<label style="cursor: pointer; font-size: 12px; color: #666;">
 		<input type="checkbox" id="toggleTextBtn" onchange="toggleTyphoonText()">
 		テキストキャプションを表示する
+	</label>
+	<br>
+	<label style="cursor: pointer; font-size: 12px; color: #666;">
+		<input type="checkbox" id="autoUpdateCheck" checked autocomplete="off">
+		自動更新<span id="lastUpdated"></span>
 	</label>
 </div>
 
