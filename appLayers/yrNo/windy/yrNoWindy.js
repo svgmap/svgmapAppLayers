@@ -16,6 +16,10 @@
 const timeIndexURL = "https://tiles.yr.no/api/wind/available.json";
 let timeIndex;
 let noforecast=false;
+
+const autoUpdateInterval = 10 * 60 * 1000; // 自動更新間隔(ms)
+let autoUpdating = false; // 更新処理中かどうか
+
 addEventListener("layerWebAppReady", async function () {
 	noMask = true;
 	showLegend("legendDiv");
@@ -23,15 +27,55 @@ addEventListener("layerWebAppReady", async function () {
 		noforecast = true;
 	}
 	addEventListener("zoomPanMap",checkArea);
-	await getTimeIndex();
-	buildTimeSelect();
+
+	setInterval(autoUpdate, autoUpdateInterval);
+
+	await refresh();
 	console.log(timeIndex);
 	//	getImage();
-	checkArea();
 });
 
+async function autoUpdate(){
+	// 自動更新がOFFの場合や、前回の更新が終わっていない場合は更新しない
+	if ( !autoUpdateCheck.checked || autoUpdating ){
+		return;
+	}
+	autoUpdating = true;
+	try {
+		await refresh();
+	} catch (error) {
+		console.error("autoUpdate failed:", error);
+	} finally {
+		autoUpdating = false;
+	}
+}
+
+// 時刻の一覧を取り直し、新しい予報が出ていれば表示中の時刻の風を描き直す
+async function refresh(){
+	const newTimeIndex = await getTimeIndex();
+	const prevTime = timeIndex ? timeIndex.times[currentTimeIndex] : null;
+	if ( !timeIndex || JSON.stringify(newTimeIndex.times) !== JSON.stringify(timeIndex.times) ){
+		timeIndex = newTimeIndex;
+
+		// 選んでいた時刻を新しい一覧から探す（一覧からなくなっていれば先頭＝現在の時刻にする）
+		const timeIdx = prevTime ? timeIndex.times.findIndex(t => t.time === prevTime.time) : -1;
+		currentTimeIndex = Math.max(timeIdx, 0);
+		buildTimeSelect();
+
+		// 表示中の時刻のデータが変わった（新しい予報が出た、または時刻が切り替わった）場合だけ描き直す
+		if ( !prevTime || prevTime.tiles.webp !== timeIndex.times[currentTimeIndex].tiles.webp ){
+			currentArea = null;
+			checkArea();
+		}
+	}
+
+	// 最終更新日時を表示する
+	const formatOptions = { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" };
+	lastUpdated.innerText = `（最終更新：${new Date().toLocaleString("ja-JP", formatOptions)}）`;
+}
+
 async function getTimeIndex() {
-	timeIndex = await (await fetch(timeIndexURL)).json();
+	return await (await fetch(timeIndexURL)).json();
 }
 
 let currentArea=null;
@@ -384,14 +428,15 @@ function buildTimeSelect(){
 		ans = ans.substring(0,ans.lastIndexOf(":"));
 		return ans;
 	}
-	const timeSelParent = timeSel.parentElement;
+	const timeSelParent = document.getElementById("timeSelDiv");
 	if ( noforecast ){
 		timeSelParent.innerHTML=`${getTimeStr(timeIndex.times[currentTimeIndex].time)}の情報`;
 	} else {
+		timeSel.innerHTML = "";
 		let idx = 0;
 		for ( const time of timeIndex.times ){
 			const tt = getTimeStr(time.time);
-			timeSel.insertAdjacentHTML("beforeend",`<option value="${idx}" ${idx==0?"selected":""}>${tt}</option>`);
+			timeSel.insertAdjacentHTML("beforeend",`<option value="${idx}" ${idx==currentTimeIndex?"selected":""}>${tt}</option>`);
 			++idx;
 		}
 	}
