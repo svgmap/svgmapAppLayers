@@ -18,6 +18,9 @@ const basicURL="https://firms.modaps.eosdis.nasa.gov/mapserver/wmts/";
 let timeSpan ="24hrs";
 let scale ="fires";
 
+const autoUpdateInterval = 10 * 60 * 1000; // 自動更新間隔(ms)
+let tileUpdatedTime = Date.now(); // タイルを取り直した時刻（タイルのURLに付けて、ブラウザに残っている古い画像を使わないようにする）
+
 addEventListener("layerWebAppReady", function(){
 	addEventListener("zoomPanMap",zpmFunc);
 	addEventListener("screenRefreshed",screenRefreshedFunc);
@@ -26,8 +29,30 @@ addEventListener("layerWebAppReady", function(){
 	dayBeforePicker.addEventListener("change",customSpanBtnSet);
 	toDatePicker.addEventListener("change",customSpanBtnSet);
 	customSpanSetButton.addEventListener("click",customSpanSel);
-	zpmFunc();
+	reloadAllTiles();
+
+	// 10分ごとの定期更新
+	setInterval(autoUpdate, autoUpdateInterval);
 });
+
+function autoUpdate(){
+	// 自動更新がOFFの場合は更新しない
+	if ( !autoUpdateCheck.checked ){
+		return;
+	}
+	reloadAllTiles();
+}
+
+// 取り直した時刻を新しくして、表示範囲のタイルをすべて取り直す
+function reloadAllTiles(){
+	tileUpdatedTime = Date.now();
+	clearAllTiles();
+	zpmFunc();
+
+	// 最終更新日時（このレイヤーがタイルを取り直した時刻）を表示する
+	const formatOptions = { month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" };
+	lastUpdated.innerText = `（最終更新：${new Date(tileUpdatedTime).toLocaleString("ja-JP", formatOptions)}）`;
+}
 
 function screenRefreshedFunc(){
 	msgDiv.innerText="";
@@ -205,7 +230,7 @@ function drawTile(tk,lvl,size){
 	cl.setAttribute("width" , size*100);
 	cl.setAttribute("height" , size*100);
 	cl.setAttribute("id",tid);
-	cl.setAttribute("xlink:href" , `${basicURL}${scale}/${timeSpan}/${lvl}/${tk[1]}/${tk[0]}`);
+	cl.setAttribute("xlink:href" , `${basicURL}${scale}/${timeSpan}/${lvl}/${tk[1]}/${tk[0]}?t=${tileUpdatedTime}`);
 	svgImage.documentElement.appendChild(cl);
 	console.log(cl);
 //	cl.setAttribute("metadata" , tileURL.Key);
