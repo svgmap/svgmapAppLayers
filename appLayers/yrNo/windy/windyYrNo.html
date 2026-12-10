@@ -19,13 +19,14 @@
 
 <div >
 
-<div style="visibility:hidden">
+<div id="timeSelDiv" style="visibility:hidden">
 <select  id="timeSel" onchange="changeTime()">
 </select>
 <span style="font-size:10px">カーソルキーで時間を前後できます</span>
 </div>
 
 </div>
+<div style="font-size:12px"><input id="autoUpdateCheck" type="checkbox" checked autocomplete="off"></input><label for="autoUpdateCheck">自動更新<span id="lastUpdated"></span></label></div>
 
 <div style="font-size:9px">
 YrNoで公開されている風向・風速データを可視化します
