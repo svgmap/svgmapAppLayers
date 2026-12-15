@@ -211,7 +211,7 @@ function removeUnusedTiles(tks,lvl){
 	for ( var i = tiles.length -1 ; i >=0 ; i-- ){
 		let tile = tiles[i];
 		tid = tile.getAttribute("id");
-		if ( tid.indexOf(keys)>=0){
+		if ( keys.indexOf(tid)>=0){
 		} else {
 			console.log("remove:",tid);
 			tile.remove();
