@@ -191,6 +191,7 @@ function checkAllData(){
 			bi.setAttribute("data-anchorPoints",ips);
 			
 			svgMap.refreshScreen();
+			updateExternalImageHash(); // 2026/12/22 パーマリンクでのURL指定画像ロード対応
 		} else {
 			
 		}
@@ -322,3 +323,79 @@ function escape(str) {
 	return str;
 }
 
+// 2026/12/22 パーマリンクでのURL指定画像ロード対応
+function encodeImgHashUrl(rawUrl) {
+	return encodeURIComponent(rawUrl).replaceAll("*", "%2A");
+}
+
+function decodeImgHashUrl(encodedUrl) {
+	try {
+		return decodeURIComponent(encodedUrl.replaceAll("%2A", "*").replaceAll("%2a", "*"));
+	} catch (e) {
+		return encodedUrl.replaceAll("%2A", "*").replaceAll("%2a", "*");
+	}
+}
+
+function updateExternalImageHash() {
+	if (typeof svgImageProps === "undefined") return;
+	if (!/^https?:\/\//i.test(imagePath)) {
+		svgImageProps.hash = "";
+		return;
+	}
+	if (!(point1.lat >= -180 && point2.lat >= -180 && imagePoint1.lat >= 0 && imagePoint2.lat >= 0)) {
+		return;
+	}
+	const ip = [imagePoint1.lng, imagePoint1.lat, imagePoint2.lng, imagePoint2.lat];
+	const gp = [point1.lng, point1.lat, point2.lng, point2.lat];
+	if (point3.lat >= -180 && imagePoint3.lat >= 0) {
+		ip.push(imagePoint3.lng, imagePoint3.lat);
+		gp.push(point3.lng, point3.lat);
+	}
+	svgImageProps.hash =
+		`#imgurl=${encodeImgHashUrl(imagePath)}` +
+		`&size=${Number(imageWidth)}:${Number(imageHeight)}` +
+		`&ip=${ip.map(v => Number(v).toFixed(2)).join(":")}` +
+		`&gp=${gp.map(v => Number(v).toFixed(6)).join(":")}`;
+}
+
+function applyExternalImageHash(hashStr) {
+	if (typeof svgImage === "undefined" || !svgImage) return false;
+	if (!hashStr || hashStr.indexOf("imgurl=") < 0) return false;
+	const params = {};
+	for (const part of hashStr.replace(/^#/, "").replace(/%7c/gi, "&").split(/[&|]/)) {
+		const idx = part.indexOf("=");
+		if (idx > 0) params[part.slice(0, idx)] = part.slice(idx + 1);
+	}
+	const url = params.imgurl ? decodeImgHashUrl(params.imgurl) : "";
+	if (!/^https?:\/\//i.test(url)) return false;
+
+	const size = (params.size || "").split(":").map(Number);
+	const ip = (params.ip || "").split(":").map(Number);
+	const gp = (params.gp || "").split(":").map(Number);
+	if (size.length < 2 || size.some(isNaN) || ip.length < 4 || ip.some(isNaN) || gp.length < 4 || gp.some(isNaN)) {
+		return false;
+	}
+
+	imagePath = url;
+	imageWidth = size[0];
+	imageHeight = size[1];
+	imagePoint1 = { lng: ip[0], lat: ip[1] };
+	imagePoint2 = { lng: ip[2], lat: ip[3] };
+	point1 = { lng: gp[0], lat: gp[1] };
+	point2 = { lng: gp[2], lat: gp[3] };
+	if (ip.length >= 6 && gp.length >= 6) {
+		imagePoint3 = { lng: ip[4], lat: ip[5] };
+		point3 = { lng: gp[4], lat: gp[5] };
+	} else {
+		imagePoint3 = { lat: -1, lng: -1 };
+		point3 = { lat: -200, lng: -200 };
+	}
+
+	const bi = svgImage.getElementById("bitimage");
+	if (bi) bi.removeAttribute("display");
+	const markers = svgImage.getElementById("markers");
+	if (markers) markers.setAttribute("display", "none");
+
+	checkAllData();
+	return true;
+}

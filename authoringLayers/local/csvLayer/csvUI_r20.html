@@ -46,6 +46,7 @@ window.imageMetadata = new ImageMetadata(window.Zlib, window.Encoding);
 // 2024/12/02 : 非正規化メタデータ(geojson方面の)の取り扱い機構構築(imageMetadataExtension.js#customShowPoiProperty (properties属性名))-本家にもこれを導入したほうが良いかも
 // 2025/06/13 : 編集機能のバグを直すため、editConf()を本来あるべき形に向けて変更
 // 2026/04/21 : Refactor 2026  CsvMapper.jsの導入
+// 2026/12/11 : URLからのCSV読み込み機能を追加
 //
 //=========================================================================================
 //=========================================================================================
@@ -74,11 +75,10 @@ addEventListener("layerWebAppReady", function(){
 		messageDivElm: document.getElementById("messageDiv") // メッセージ表示用DOMを注入
 	});
 	layerPreRenderFunc = window.csvMapper.preRenderFunction;
+	window.csvMapper.setInitCsvCallback(initCsvCbf);
 	window.csvMapper.onload();
 	
 	initUI();
-	
-	window.csvMapper.setInitCsvCallback(initCsvCbf);
 });
 
 function getFraeTitle(iref){
@@ -92,9 +92,17 @@ var csvInputWindow, subWindowOpenRetryCount=0;
 function initUI(){ // 初期化
 	console.log("initUI R20");
 	if ( csvMapper.csvPath ){ // csvPathが設定されていた場合は概要などの表示
-		(document.getElementById("csvDataPath")).innerHTML="表示中のCSV:"+csvMapper.csvPath;
-		(document.getElementById("csvDataUI")).style.display="";
-		(document.getElementById("csvInportUI")).style.display="none";
+		if ( csvMapper.uiMode === "authoring" ){
+			initCsvInportMode();
+		} else if ( csvMapper.uiMode === "headless" ){
+			(document.getElementById("csvDataUI")).style.display="none";
+			(document.getElementById("csvInportUI")).style.display="none";
+		} else {
+			(document.getElementById("csvDataPath")).style.display="";
+			(document.getElementById("csvDataPath")).innerText="表示中のCSV:"+csvMapper.csvPath;
+			(document.getElementById("csvDataUI")).style.display="";
+			(document.getElementById("csvInportUI")).style.display="none";
+		}
 	} else if ( csvMapper.csvIndex ){ // 複数のcsvデータへのリンクデータが提供されている場合 (Selectを出す)
 		selectCsvUI=getCsvSelectUI();
 		frameTitle.innerText=getFraeTitle(csvMapper.csvIndex);
@@ -230,16 +238,21 @@ async function editConf(eparam){ // 編集UIで編集実施完了状態のコー
 			}
 		}
 	}
+	// 2026/12/11 POI編集が行われたら外部URL/保存ファイルとの紐付けハッシュをクリア
+	clearExternalAndSavedState();
+	if (csvInputWindow && !csvInputWindow.closed && typeof csvInputWindow.notifyCsvEdited === "function") {
+		csvInputWindow.notifyCsvEdited();
+	}
 }
 
 async function processPermaLink(){
-	var hashStr = svgImageProps.Path;
-	var isHeadless = false;
-	if ( hashStr.indexOf("#")>0){
-		hashStr=hashStr.substring(hashStr.indexOf("#")+1);
-	} else {
-		hashStr="";
+	var hashStr = "";
+	if (svgImageProps.hash && svgImageProps.hash.length > 1) {
+		hashStr = svgImageProps.hash.startsWith("#") ? svgImageProps.hash.substring(1) : svgImageProps.hash;
+	} else if (svgImageProps.Path && svgImageProps.Path.indexOf("#") > 0) {
+		hashStr = svgImageProps.Path.substring(svgImageProps.Path.indexOf("#") + 1);
 	}
+	var isHeadless = false;
 	if ( hashStr.indexOf("saved:")==0){
 		console.log("Load Saved File");
 		loadByFileName(hashStr.substring(6)); // tinyFileManagerForCsv.jsの関数
@@ -268,16 +281,15 @@ function setHash(pathOrFileName){
 **/
 
 function showMapFunc(rawData){
+	if (csvMapper) {
+		csvMapper.csvPath = null; // savedデータ読込時は外部csvPath状態をクリア
+	}
 	var srcJson = JSON.parse(rawData);
 	var schema = srcJson.schema;
 	var vit, iconIndex;
 	if ( schema.varIconCol >=0){
 		vit = [];
 		iconIndex = schema.varIconCol;
-	} else if ( isNaN (schema.defaultIconNumber)){
-		// カスタムアイコン (下と同じロジックで動く)
-		vit = null;
-		iconIndex = schema.defaultIconNumber;
 	} else {
 		vit = null;
 		iconIndex = schema.defaultIconNumber;
@@ -319,6 +331,9 @@ async function showMapFunc(localPath){
 
 function clearMapFunc(){
 	svgImageProps.hash=""; // 2024/10/02 クリアしたならばハッシュは消されていないとダメでしょう
+	if (csvMapper) {
+		csvMapper.csvPath = null;
+	}
 	csvMapper.clearMap();
 }
 
@@ -346,7 +361,7 @@ async function openCsvSubwindow_ph3(){
 	csvSrc =csvSrc.join("\n")
 	var schema = csvMapper.getSchema();
 	if ( csvSrc && !csvInputWindow.closed){
-		csvInputWindow.setTestCsv(csvSrc, schema);
+		csvInputWindow.setTestCsv(csvSrc, schema, csvMapper.csvPath);
 	} else {
 	}
 }
@@ -528,52 +543,55 @@ function loadDatasetJsonFile(event){ // データセットjsonファイルを読
 
 function getPermaLink(mode){
 	var ans;
-	var fileHash=getHash();
-	var impURL;
-	if (!fileHash){
-		pathAns.innerText="保存済みコンテンツに対してのみ有効です";
-		return;
-	} else {
-		if ( mode?.headless){
-			ans = "saved_headless:"+fileHash;
-		} else {
-			ans = "saved:"+fileHash;
+	var fileHash = getHash();
+	var currentHash = svgImageProps.hash ? (svgImageProps.hash.startsWith("#") ? svgImageProps.hash.substring(1) : svgImageProps.hash) : "";
+	if (fileHash) {
+		ans = mode?.headless ? ("saved_headless:" + fileHash) : ("saved:" + fileHash);
+	} else if (currentHash.startsWith("csvPath=")) {
+		ans = currentHash;
+		if (mode?.headless) {
+			ans = ans.replace("uiMode=authoring", "uiMode=headless");
 		}
+	} else {
+		pathAns.innerText = "保存済みコンテンツまたは外部URL読込データに対してのみ有効です";
+		return;
 	}
-	console.log("hashParams:",ans);
-//	alert("#"+ans);
-	
-	if ( mode?.layerPath){
+	console.log("hashParams:", ans);
+
+	if ( mode?.layerPath ){
 		var lpath = svgImageProps.Path;
-		if ( lpath.indexOf("#") >0){
-			lpath = lpath.substring(0, lpath.indexOf("#")); // もともとついているハッシュは外す
+		if ( lpath.indexOf("#") > 0 ){
+			lpath = lpath.substring(0, lpath.indexOf("#"));
 		}
 		lpath = lpath + "#" + ans;
-		pathAns.innerText=lpath;
+		pathAns.innerText = lpath;
 		navigator.clipboard.writeText(lpath);
 	} else {
 		var lname = svgMap.getLayer(layerID).getAttribute("title");
-		var bpm = svgMap.getBasicPermanentLink()
+		var bpm = svgMap.getBasicPermanentLink();
 		var dhash = decodeURIComponent(bpm.hash);
-		if ( dhash.indexOf(lname)>=0){
-			var dh1 = dhash.substring(0,dhash.indexOf(lname) + lname.length);
+		if ( dhash.indexOf(lname) >= 0 ){
+			var dh1 = dhash.substring(0, dhash.indexOf(lname) + lname.length);
 			var dh2 = dhash.substring(dhash.indexOf(lname) + lname.length);
-			console.log(dh1, dh2);
 			var hashPath;
-			if ( dh2.startsWith("#")){
-				// 既にサブレイヤー識別子アリ
+			if ( dh2.startsWith("#") ){
 				hashPath = bpm.href;
 			} else {
-				var chash = dh1 + "#"+ans+dh2;
+				var chash = dh1 + "#" + ans + dh2;
 				hashPath = bpm.origin + bpm.pathname + chash;
 			}
-			console.log(hashPath);
-			if ( mode?.headless){
-				hashPath = hashPath.replace("saved:"+fileHash,"saved_headless:"+fileHash);
+			if ( mode?.headless ){
+				if (fileHash) {
+					hashPath = hashPath.replace("saved:" + fileHash, "saved_headless:" + fileHash)
+					                   .replace("saved%3A" + fileHash, "saved_headless%3A" + fileHash);
+				} else {
+					hashPath = hashPath.replace("uiMode=authoring", "uiMode=headless")
+					                   .replace("uiMode%3Dauthoring", "uiMode%3Dheadless");
+				}
 			}
-			pathAns.innerText=hashPath;
+			console.log(hashPath);
+			pathAns.innerText = hashPath;
 			navigator.clipboard.writeText(hashPath);
-	//		alert(hashPath);
 		} else {
 			alert("うまく作れませんでした・・・");
 		}
@@ -586,6 +604,53 @@ function getPermaLinkButton(event){
 	if ( uiLessCk.checked ){mode.headless=true};
 	if ( customLayerCk.checked ){mode.layerPath=true};
 	getPermaLink(mode);
+}
+
+// 2026/12/11追加: サブウィンドウで外部URL表示確定時にhashと排他状態を設定するヘルパー
+function setExternalCsvHash(rawUrl, latC, lngC, titleC, iconIndex, varIconTh){
+	if (typeof _int_loadedFileName !== "undefined") {
+		_int_loadedFileName = null;
+		if (typeof hilightSelectedTable === "function") {
+			hilightSelectedTable();
+		}
+	}
+	csvMapper.csvPath = rawUrl;
+	if (typeof iconIndex === "string") {
+		// カスタムアイコン(DataURL)指定時はURL肥大化防止のためhashは空にする
+		svgImageProps.hash = "";
+		return;
+	}
+	const encodedUrl = encodeURIComponent(rawUrl).replaceAll("*", "%2A");
+	const params = [
+		`csvPath=${encodedUrl}`,
+		`latCol=${latC}`,
+		`lngCol=${lngC}`
+	];
+	if (titleC >= 0) {
+		params.push(`titleCol=${titleC}`);
+	}
+	if (varIconTh !== null) {
+		params.push(`variableIcon=${iconIndex}`);
+	} else if (typeof iconIndex === "number") {
+		params.push(`icon=${iconIndex}`);
+	}
+	params.push("uiMode=authoring");
+	svgImageProps.hash = "#" + params.join("&");
+	console.log("setExternalCsvHash:", svgImageProps.hash);
+}
+
+// 2026/12/11追加: ローカル読込・手編集・POI編集時に外部URL/保存済み選択状態をクリアするヘルパー
+function clearExternalAndSavedState(){
+	svgImageProps.hash = "";
+	if (csvMapper) {
+		csvMapper.csvPath = null;
+	}
+	if (typeof _int_loadedFileName !== "undefined") {
+		_int_loadedFileName = null;
+		if (typeof hilightSelectedTable === "function") {
+			hilightSelectedTable();
+		}
+	}
 }
 
 </script>

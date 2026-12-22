@@ -144,7 +144,7 @@ class ImageMetadata{
 	
 	async registImageMetadata(csvFileName, registMsgId){
 		console.log("registImageMetadata: csvFileName: ",csvFileName);
-		if ( Object.keys(this.#imageCache).length ==0){
+		if ( !this.#imageCache || Object.keys(this.#imageCache).length ==0){
 			console.log("No imageMetadata skip")
 			return;
 		}

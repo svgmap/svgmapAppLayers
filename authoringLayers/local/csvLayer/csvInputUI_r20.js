@@ -14,6 +14,7 @@
 //
 // history:
 // 2024/3/6 ISSUE対応のためXHTML化とともに、jsを別ファイルに　いろいろお行儀もよくなった
+// 2026/12/11 URLからの読み込み
 
 // ISSUE:
 // textAreaに大きなファイルを入れると異常に遅くなる：FIXED
@@ -35,6 +36,11 @@ window.onload = function(){
 }
 
 var csvArea,csvStatus,geoCoderUI,Tsv2CsvBtn,fileLoadInputUI  ;
+var currentExternalCsvUrl = null; // 追加: 現在参照中の外部CSV URL
+
+function notifyCsvEdited(){
+	currentExternalCsvUrl = null;
+}
 
 function initUI(){ // 初期化
 	Tsv2CsvBtn  = document.getElementById("Tsv2CsvBtn");
@@ -42,7 +48,10 @@ function initUI(){ // 初期化
 	geoCoderUI = document.getElementById("geoCoderUI");
 	csvStatus = document.getElementById("csvStatus");
 	csvArea = document.getElementById("csvArea");
-	csvArea.addEventListener("input",setSchema,false);
+	csvArea.addEventListener("input", function(){
+		currentExternalCsvUrl = null;
+		setSchema();
+	}, false);
 	csvArea.addEventListener("click", showCursorPointLocation,false);
 	csvArea.addEventListener("focusout", hilightCsvAreaLine,false);
 	setSchema();
@@ -232,7 +241,13 @@ function viewCsv(){
 	
 //	console.log("csvData:",csvData);
 	console.log("latC:",latC," lngC:",lngC," titleC:",titleC,"  len_csvData:",csvData.length," iconIndex:", iconIndex, "  varIconTh:",varIconTh);
-	window.opener.svgImageProps.hash=""; // 2024/10/02
+	if (currentExternalCsvUrl && window.opener.setExternalCsvHash) {
+		window.opener.setExternalCsvHash(currentExternalCsvUrl, latC, lngC, titleC, iconIndex, varIconTh);
+	} else if (window.opener.clearExternalAndSavedState) {
+		window.opener.clearExternalAndSavedState();
+	} else {
+		window.opener.svgImageProps.hash = "";
+	}
 	window.opener.csvMapper.initCsv(csvData, latC,lngC,titleC,iconIndex,varIconTh, 1);
 	window.opener.svgMap.refreshScreen();
 }
@@ -294,6 +309,7 @@ async function geoCode(coder){
 	}
 	
 	geoCodeBtn1.value="キャンセル";
+	currentExternalCsvUrl = null;
 	geoCodeBtn2.style.display="none";
 	var carea = csvArea;
 	var csvData = carea.value;
@@ -485,6 +501,7 @@ function getChildren(parent, excludeIds){
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 
 function Tsv2Csv(){
+	currentExternalCsvUrl = null;
 	fullCsvBackup = fullCsvBackup.replaceAll("\t",",");
 	setCsvSource(fullCsvBackup);
 	/**
@@ -495,15 +512,28 @@ function Tsv2Csv(){
 	setSchema();
 }
 
-function setTestCsv(src, presetSchema){ // testなんて書いてあるけれど、この関数が呼び元から使われている
-	console.log("setTestCsv:");
+function setTestCsv(src, presetSchema, externalUrl){
+	console.log("setTestCsv:", externalUrl);
 	if ( !src ){ src = testCsv0 }
+	currentExternalCsvUrl = null;
 	setCsvSource(src);
 	if ( !presetSchema ){
 		setSchema();
 	} else {
 		setSchema(presetSchema);
 		setIconSetup(presetSchema);
+	}
+	if ( externalUrl ){
+		currentExternalCsvUrl = externalUrl;
+		var modeSel = document.getElementById("loadSourceMode");
+		if ( modeSel ){
+			modeSel.value = "url";
+			changeLoadSourceMode();
+		}
+		var urlInp = document.getElementById("csvInetUrlInput");
+		if ( urlInp ){
+			urlInp.value = externalUrl;
+		}
 	}
 }
 
@@ -631,36 +661,111 @@ const testCsv=`局名,管轄区域,所在地,〒,電話番号
 
 var fullCsvBackup; // 
 
+function changeLoadSourceMode(){
+	var mode = document.getElementById("loadSourceMode").value;
+	document.getElementById("loadFilePanel").style.display = (mode === "file") ? "inline-flex" : "none";
+	document.getElementById("loadUrlPanel").style.display = (mode === "url") ? "inline-flex" : "none";
+	document.getElementById("loadSamplePanel").style.display = (mode === "sample") ? "inline-flex" : "none";
+}
+
+function loadUnifiedFile(event){
+	currentExternalCsvUrl = null;
+	var file = event.target.files[0];
+	if (!file) return;
+	var lowerName = file.name.toLowerCase();
+	if (lowerName.endsWith(".geojson") || lowerName.endsWith(".json")) {
+		loadGeoJsonFile(event);
+	} else {
+		loadCsvFile(event);
+	}
+}
+
 function loadCsvFile(event){
+	currentExternalCsvUrl = null;
 	var fileData = event.target.files[0];
+	if (!fileData) return;
+	var isTsvExt = fileData.name.toLowerCase().endsWith(".tsv");
 	var reader = new FileReader();
 	reader.onerror = function() {
 		console.log("File Read Failed");
 	}
 	reader.onload = function(evt) {
-		console.log("fileRead onload");
 		var data = new Uint8Array(reader.result);
-//		var sj_td = new TextDecoder("Shift_JIS");
-		var sj_td = new TextDecoder("ms932"); // 結局これでも全角のハイフンみたいな文字は変換できてない・・・"?"になる
+		var sj_td = new TextDecoder("ms932");
 		var ut_td = new TextDecoder("UTF-8");
-		
 		var csv = ut_td.decode(data);
-		console.log("fileRead decoded");
-		if ( checkMojibake(csv)==false){ // 文字化け判定で、文字コード自動判別＆変換をチャレンジ
+		if ( checkMojibake(csv) == false ){
 			console.log("テキストはUTF-8ではないようです。SJISとして変換してみます");
 			csv = sj_td.decode(data);
 		}
-		console.log("fileRead determine charset");
-		csv = csv.replaceAll(/\r\n/g, "\n");
-		csv = csv.replaceAll(/"/g, "");
+		if (window.opener?.csvMapper?.simplifyCsv) {
+			csv = window.opener.csvMapper.simplifyCsv(csv);
+		} else {
+			csv = csv.replaceAll(/\r\n/g, "\n").replaceAll(/"/g, "");
+		}
+		var firstLine = csv.split("\n")[0] || "";
+		if (isTsvExt || (firstLine.indexOf("\t") >= 0 && firstLine.indexOf(",") < 0)) {
+			csv = csv.replaceAll("\t", ",");
+		}
 		setCsvSource(csv);
 	}
-	if (!fileData){
-		
-	} else {
-		reader.readAsArrayBuffer(fileData);
+	reader.readAsArrayBuffer(fileData);
+}
+
+async function loadCsvFromUrl(){
+	var urlInp = document.getElementById("csvInetUrlInput");
+	var rawUrl = urlInp.value.trim();
+	if (!rawUrl) return;
+	try {
+		var parsed = new URL(rawUrl);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+			throw new Error("Invalid protocol");
+		}
+		var fetchUrl = rawUrl;
+		if (parsed.host !== location.host && window.opener?.svgMap?.getCORSURL) {
+			fetchUrl = window.opener.svgMap.getCORSURL(rawUrl);
+		}
+		csvStatus.innerText = "URLから読込中...";
+		var res = await fetch(fetchUrl);
+		if (!res.ok) {
+			throw new Error("HTTP status " + res.status);
+		}
+		var data = new Uint8Array(await res.arrayBuffer());
+		var csv = new TextDecoder("UTF-8").decode(data);
+		if ( checkMojibake(csv) == false ){
+			console.log("UTF-8ではないようです。SJISとして変換します");
+			csv = new TextDecoder("ms932").decode(data);
+		}
+		if (window.opener?.csvMapper?.simplifyCsv) {
+			csv = window.opener.csvMapper.simplifyCsv(csv);
+		} else {
+			csv = csv.replaceAll(/\r\n/g, "\n").replaceAll(/"/g, "");
+		}
+		var firstLine = csv.split("\n")[0] || "";
+		if (firstLine.indexOf("\t") >= 0 && firstLine.indexOf(",") < 0) {
+			csv = csv.replaceAll("\t", ",");
+		}
+		setCsvSource(csv);
+		currentExternalCsvUrl = rawUrl;
+		if (csvArea.getAttribute("data-partial") !== "true") {
+			csvStatus.innerText = "URL読込完了（カラムを確認して view を押してください）";
+		}
+	} catch (e) {
+		console.warn("loadCsvFromUrl error:", e);
+		currentExternalCsvUrl = null;
+		csvStatus.innerText = "URLからのCSV読込に失敗しました";
 	}
-	// reader.readAsText(fileData, 'Shift_JIS');
+}
+
+async function loadSampleCsv(type){
+	currentExternalCsvUrl = null;
+	if (type === "pref") {
+		setTestCsv(testCsv0);
+	} else if (type === "geocoder") {
+		setTestCsv(testCsv);
+	} else if (type === "mountain") {
+		await loadJpMountain();
+	}
 }
 
 function setCsvSource(csvTxt){

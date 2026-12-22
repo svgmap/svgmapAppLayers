@@ -39,6 +39,7 @@
 // 2025/06/13 : editCsv
 // 2026/04/20 : [Refactor 2026]: ESM Class化。windowオブジェクトへの依存をなくし、内部にQTCTLayerRendererをカプセル化
 // 2026/09/03 : 生成済みQTCTzipアーカイブによる即時レンダリングに対応
+// 2026/12/10 : URLによる情報取得に対応
 
 // Issues:
 //    iconCol系の実装(9/11の)が、未検証多々あります！
@@ -97,6 +98,7 @@ export class CsvMapper {
 		this._csvPath = null;
 		this._docPath = null;
 		this._csvIndex = null;
+		this.uiMode = null; // UIモード保持 ("authoring" | "headless" | null) 2026/12/10
 		this.defaultIconNumber = 0;
 		this.tokyoDatum = false;
 		
@@ -228,9 +230,23 @@ export class CsvMapper {
 		
 		console.log("hParams:", hParams, " docPath:", this._docPath, " docHref:", docHref);
 		
+		if (hParams.uiMode) {
+			this.uiMode = hParams.uiMode;
+		}
+		
 		if (hParams.csvPath) {
-			this._csvPath = new URL(hParams.csvPath, docHref).href;
+			let rawCsvPath = hParams.csvPath;
+			try {
+				rawCsvPath = decodeURIComponent(rawCsvPath);
+			} catch (e) {
+				rawCsvPath = rawCsvPath.replaceAll("%2A", "*").replaceAll("%2a", "*");
+			}
+			this._csvPath = new URL(rawCsvPath, docHref).href;
 			console.log("csvPath:", this._csvPath);
+			// Path経由等で渡された場合もフレームワーク側パーマリンク再発行用にhashを同期
+			if (!this.svgImageProps.hash && envCtx.hashStr.startsWith("#csvPath=")) {
+				this.svgImageProps.hash = envCtx.hashStr;
+			}
 		}
 		let csvCharset = null;
 		if (hParams.charset) {
@@ -244,8 +260,12 @@ export class CsvMapper {
 			}
 			console.log("csvIndex:", this._csvIndex);
 		}
-		this.hashParamCsvSchema.latCol = Number(hParams.latCol);
-		this.hashParamCsvSchema.lngCol = Number(hParams.lngCol);
+		if (hParams.latCol !== undefined) {
+			this.hashParamCsvSchema.latCol = Number(hParams.latCol);
+		}
+		if (hParams.lngCol !== undefined) {
+			this.hashParamCsvSchema.lngCol = Number(hParams.lngCol);
+		}
 		
 		if (hParams.datum && hParams.datum == "tokyo") {
 			this.tokyoDatum = true;
@@ -284,7 +304,7 @@ export class CsvMapper {
 			this.iconColMatch = new RegExp(hParams.iconColMatch);
 		} 
 		
-		if (hParams.icon) {
+		if (hParams.icon !== undefined) {
 			this.defaultIconNumber = Number(hParams.icon);
 		}
 		
@@ -516,14 +536,10 @@ export class CsvMapper {
 		this.#removeCustomIcon();
 		this.#buildInitialCategory();
 		
-		if (csvArray) {
-			if (latC != undefined || latC != null) {
-				cs.latCol = latC;
-			}
-			if (lngC != undefined || lngC != null) {
-				cs.lngCol = lngC;
-			}
-			if (titleC != undefined || titleC != null) {
+		if (latC !== undefined && latC !== null && lngC !== undefined && lngC !== null) {
+			cs.latCol = latC;
+			cs.lngCol = lngC;
+			if (titleC !== undefined && titleC !== null) {
 				if (Array.isArray(titleC) && titleC.length == 2) {
 					cs.titleCol = titleC[0];
 					cs.titleCol2 = titleC[1];
@@ -540,16 +556,39 @@ export class CsvMapper {
 				cs.varIconTh = [];
 				this.buildCustomIconDefs(customIconDataURL);
 			} else {
-				cs.defaultIconNumber = iconIndex;
+				cs.defaultIconNumber = iconIndex ?? 0;
 				cs.varIconCol = -1;
 				cs.varIconTh = [];
 			}
-		} else if (this.hashParamCsvSchema.latCol >= 0) {
-			cs = this.hashParamCsvSchema;
+		} else if (
+			this.hashParamCsvSchema.latCol !== null &&
+			!isNaN(this.hashParamCsvSchema.latCol) &&
+			this.hashParamCsvSchema.latCol >= 0 &&
+			this.hashParamCsvSchema.lngCol !== null &&
+			!isNaN(this.hashParamCsvSchema.lngCol) &&
+			this.hashParamCsvSchema.lngCol >= 0
+		) {
+			cs.latCol = this.hashParamCsvSchema.latCol;
+			cs.lngCol = this.hashParamCsvSchema.lngCol;
+			cs.titleCol = this.hashParamCsvSchema.titleCol;
+			cs.titleCol2 = this.hashParamCsvSchema.titleCol2;
+			cs.varIconCol = this.hashParamCsvSchema.varIconCol;
+			cs.varIconTh = [...this.hashParamCsvSchema.varIconTh];
+			cs.defaultIconNumber = this.defaultIconNumber;
+			const firstRow = this.#parseCsvRow(csvArray[0]);
+			if (
+				!firstRow[cs.latCol]?.trim() ||
+				!firstRow[cs.lngCol]?.trim() ||
+				isNaN(Number(firstRow[cs.latCol])) ||
+				isNaN(Number(firstRow[cs.lngCol]))
+			) {
+				firstRecord = 1;
+			}
 		}
 		
 		if (cs.latCol == null || cs.latCol == -1) {
 			cs = this.#parseSchema(csvArray[0]);
+			cs.defaultIconNumber = this.defaultIconNumber;
 			this.svgImage.documentElement.setAttribute("property", csvArray[0]);
 			firstRecord = 1;
 		}
@@ -714,17 +753,34 @@ export class CsvMapper {
 		this.svgMap.refreshScreen();
 	}
 	
-	loadCsv(csvPath, charset) {
+	async loadCsv(csvPath, charset) {
 		console.log("loadCSV csvPath:", csvPath, " \ndocPath:", this._docPath);
-		let httpObj = new XMLHttpRequest();
-		if (httpObj) {
-			let self = this;
-			httpObj.onreadystatechange = function() { self.#handleResult(this) }; // 非同期に変更(for >rev10) 2015.6.2
-			httpObj.open("GET", csvPath, true);
-			if (charset) {
-				httpObj.overrideMimeType('text/plain; charset=' + charset);
+		try {
+			const parsed = new URL(csvPath, this.#resolveEnvContext().docHref)
+			const fetchUrl = (parsed.host !== location.host && this.svgMap?.getCORSURL)
+				? this.svgMap.getCORSURL(parsed.href)
+				: parsed.href;
+			const res = await fetch(fetchUrl);
+			if (!res.ok) {
+				console.warn("File get failed: ", res.status);
+				if (this.messageDivElm) this.messageDivElm.innerText = `CSV読込失敗 (${res.status})`;
+				return;
 			}
-			httpObj.send(null);
+			const data = new Uint8Array(await res.arrayBuffer());
+			let csvText;
+			if (charset) {
+				csvText = new TextDecoder(charset).decode(data);
+			} else {
+				csvText = new TextDecoder("UTF-8").decode(data);
+				if (csvText.indexOf("\ufffd") >= 0) {
+					console.log("UTF-8デコードで文字化けを検出したため、ms932として変換します");
+					csvText = new TextDecoder("ms932").decode(data);
+				}
+			}
+			await this.initCsv(csvText);
+		} catch (e) {
+			console.warn("loadCsv error:", e);
+			if (this.messageDivElm) this.messageDivElm.innerText = "CSVの取得に失敗しました";
 		}
 	}
 
@@ -768,6 +824,10 @@ export class CsvMapper {
 			this.initCsv(httpRes.responseText);
 		}
 	}
+	
+	get csvPath() { return this._csvPath; }
+	set csvPath(val) { this._csvPath = val; }
+	get csvIndex() { return this._csvIndex; }
 	
 	#getIconNumber(val, th) {
 		let ans = 0;
@@ -925,38 +985,36 @@ export class CsvMapper {
 		return stat;
 	}
 	
-	get csvPath() { return this._csvPath; }
-	get csvIndex() { return this._csvIndex; }
-	
 	// S-LaWAとLegacy LaWAの実行環境を自動判定し、適切なパス情報を返すヘルパー関数 2026/04/28
 	#resolveEnvContext() {
 		let isSLaWA = false;
 		let parentHref = "";
 		try {
-			// Legacy LaWA (同一オリジン) の場合はアクセス可能
 			parentHref = window.parent.location.href;
 		} catch (e) {
-			// S-LaWA (クロスオリジン) の場合は SecurityError が発生する
 			isSLaWA = true;
 		}
 
 		let docHref, hashStr, docPath;
+		let pathHash = "";
+		if (this.svgImageProps.Path && this.svgImageProps.Path.indexOf("#") >= 0) {
+			pathHash = this.svgImageProps.Path.substring(this.svgImageProps.Path.indexOf("#"));
+		}
 
 		if (isSLaWA) {
-			// S-LaWA環境: 自身のlocationと同期されたプロパティを信頼する
 			docHref = location.href;
-			hashStr = this.svgImageProps.hash || location.hash || "";
+			hashStr = this.svgImageProps.hash || pathHash || location.hash || "";
 			docPath = this.svgImageProps.Path || location.pathname;
 		} else {
-			// Legacy LaWA環境: 従来のプロパティ解決ロジックを維持
 			if (this.svgImageProps.script && this.svgImageProps.script.src) {
 				docHref = new URL(this.svgImageProps.script.src, parentHref).href;
-				hashStr = this.svgImageProps.script.location ? this.svgImageProps.script.location.hash : (this.svgImageProps.hash || "");
+				hashStr = (this.svgImageProps.script.location && this.svgImageProps.script.location.hash)
+					? this.svgImageProps.script.location.hash
+					: (this.svgImageProps.hash || pathHash || "");
 				docPath = this.svgImageProps.script.location ? this.svgImageProps.script.location.pathname : (this.svgImageProps.Path || "");
 			} else {
-				// scriptオブジェクトがない場合のフォールバック
 				docHref = location.href;
-				hashStr = this.svgImageProps.hash || location.hash || "";
+				hashStr = this.svgImageProps.hash || pathHash || location.hash || "";
 				docPath = this.svgImageProps.Path || location.pathname;
 			}
 		}

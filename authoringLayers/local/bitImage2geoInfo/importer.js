@@ -44,6 +44,10 @@ function initialFileLoadFromHash(){
 		loadByHash(hashStr.substring(6));
 		return true;
 	}
+	// 2026/12/22 パーマリンクでのURL指定画像ロード対応（外部画像URLパーマリンクからの起動時復元）
+	if ( hashStr.indexOf("imgurl=")==0 && typeof applyExternalImageHash === "function" ){
+		return applyExternalImageHash(hashStr);
+	}
 	return false;
 }
 
@@ -380,6 +384,7 @@ async function showMapLocalEmbed(url,title){
 	svg_img.setAttribute("data-filename",url);
 	svg_img.setAttribute("display","");
 	svgMap.refreshScreen();
+	setHashFromImageAttrs(href, w, h, tf, ap);// 2026/12/22 パーマリンクでのURL指定画像ロード対応
 }
 
 function clearMap(){
@@ -401,4 +406,39 @@ function localFSnote(){
 	if ( fsNoteSpan ){
 		fsNoteSpan.innerText="端末のブラウザ内にデータを保存します"
 	}
+}
+
+// 2026/12/22 パーマリンクでのURL指定画像ロード対応
+function setHashFromImageAttrs(href, w, h, tfStr, apStr) {
+	if (!href || !/^https?:\/\//i.test(href) || !tfStr || !apStr || typeof encodeImgHashUrl !== "function") {
+		svgImageProps.hash = "";
+		return;
+	}
+	const m = tfStr.trim().match(/^matrix\(([^)]+)\)$/);
+	if (!m) {
+		svgImageProps.hash = "";
+		return;
+	}
+	const t = m[1].split(",").map(Number);
+	const ap = apStr.split(",").map(Number);
+	if (t.length !== 6 || t.some(isNaN) || ap.length < 4 || ap.some(isNaN)) {
+		svgImageProps.hash = "";
+		return;
+	}
+	const ipParts = [];
+	const gpParts = [];
+	const pairCount = ap.length >= 6 ? 3 : 2;
+	for (let i = 0; i < pairCount; i++) {
+		const px = ap[i * 2];
+		const py = ap[i * 2 + 1];
+		const lng = t[0] * px + t[2] * py + t[4];
+		const lat = -(t[1] * px + t[3] * py + t[5]);
+		ipParts.push(px.toFixed(2), py.toFixed(2));
+		gpParts.push(lng.toFixed(6), lat.toFixed(6));
+	}
+	svgImageProps.hash =
+		`#imgurl=${encodeImgHashUrl(href)}` +
+		`&size=${Number(w)}:${Number(h)}` +
+		`&ip=${ipParts.join(":")}` +
+		`&gp=${gpParts.join(":")}`;
 }

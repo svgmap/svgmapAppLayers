@@ -54,12 +54,13 @@ addEventListener("layerWebAppReady", async function(){
 	
 	await initLoader("tab2","menutbl", getSource, showMapEmbed, clearMap);
 	await sleep(100);
-	var hashStr = svgImageProps.Path;
-	if ( hashStr.indexOf("#")>0){
-		hashStr=hashStr.substring(hashStr.indexOf("#")+1);
-	} else {
-		hashStr="";
+	var hashStr = "";
+	if (svgImageProps.hash && svgImageProps.hash.length > 1) {
+		hashStr = svgImageProps.hash.startsWith("#") ? svgImageProps.hash.substring(1) : svgImageProps.hash;
+	} else if (svgImageProps.Path && svgImageProps.Path.indexOf("#") > 0) {
+		hashStr = svgImageProps.Path.substring(svgImageProps.Path.indexOf("#") + 1);
 	}
+	hashStr = hashStr.replaceAll("%2A", "*").replaceAll("%2a", "*");
 	console.log("vectorFileLoader2 onload:",hashStr);
 	if ( hashStr.indexOf("http://")==0 || hashStr.indexOf("https://")==0){
 		setInitialDataFromHash(hashStr)
@@ -352,16 +353,17 @@ function setInitialDataFromHash(srcurl){
 }
 async function loadDataFromInet(){
 	var srcUrlInp=document.getElementById("loadInetURL");
-	var srcUrl = srcUrlInp.value;
-	console.log("loadDataFromInet:",srcUrl);
+	var rawUrl = srcUrlInp.value.trim();
+	console.log("loadDataFromInet:",rawUrl);
 	try{
-		if ( new URL(srcUrl).host == location.host){
-		} else {
-			srcUrl = svgMap.getCORSURL(srcUrl)
+		var parsedUrl = new URL(rawUrl);
+		var fetchUrl = (parsedUrl.host == location.host) ? rawUrl : svgMap.getCORSURL(rawUrl);
+		var res = await fetch(fetchUrl);
+		if (!res.ok) {
+			throw new Error(`HTTP error: ${res.status}`);
 		}
-		var res = await fetch(srcUrl);
 		console.log(res);
-		if ( srcUrl.endsWith(".svg")){
+		if ( parsedUrl.pathname.toLowerCase().endsWith(".svg")){
 			var txt = await res.text();
 			loadSvgMap(txt);
 		} else {
@@ -369,7 +371,13 @@ async function loadDataFromInet(){
 			console.log(json);
 			showGeoJson(json);
 		}
-		svgImageProps.hash="";
+		svgImageProps.hash = "#" + rawUrl.replaceAll("*", "%2A");
+		if (typeof _int_loadedFileName !== "undefined") {
+			_int_loadedFileName = null;
+			if (typeof hilightSelectedTable === "function") {
+				hilightSelectedTable();
+			}
+		}
 	} catch(e){
 		console.warn(e);
 		srcUrlInp.value="";

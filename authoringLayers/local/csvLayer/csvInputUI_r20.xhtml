@@ -93,17 +93,41 @@ table tr:nth-child(even){
 	</div>
 </div>
 
-<textarea style="line-height:11px;font-size: 11px;width:100%;height:500px;font-family: monospace;" id="csvArea" cols="45" rows="20" wrap="off" class="editer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" ></textarea>
+<textarea style="line-height:11px;font-size: 11px;width:100%;height:475px;font-family: monospace;" id="csvArea" cols="45" rows="20" wrap="off" class="editer" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" ></textarea>
 
-<div>
-	<span style="background-color:#ddf;font-weight:bold;display: inline-block;height:25px;padding: 3px;">Load CSV:<input style="font-weight:bold;" type="file" onchange="loadCsvFile(event)" name="select" id="fileLoadInputUI" accept=".csv, .txt, .text" ></input></span>
-	<span id="csvStatus" style="line-height:11px;font-size: 11px;"></span>
-	<input id="Tsv2CsvBtn" type="button" onclick="Tsv2Csv()" value="TSV⇒CSV"></input>　　
-	<span id="imagesLoadUIspan" style="font-size:12px;display:none">参照画像群<span style="font-size:8px">(optional)</span>:<input type="file" name="select" id="imagesLoadUI" multiple="true" accept="image/*" style="font-size:10px"></input></span>
-	<div style="display: flex; justify-content: space-between; align-items: center; margin-top: 5px;">
-		<span style="background-color:#dfd;font-weight:bold;display: inline-block;height:25px;padding: 3px;" title="geojsonのうちpointフィーチャだけを抽出して可視化します">Load GeoJSON:<input style="font-weight:bold;font-size:10px;" type="file" onchange="loadGeoJsonFile(event)" accept=".geojson, .json"></input></span>
-		<div>Examples:<input type="button" onclick="setTestCsv(testCsv)" value="ジオコーダテスト用CSVセット" style="font-size:10px"></input>
-		<input type="button" onclick="loadJpMountain()" value="主な山のCSVをセット" style="font-size:10px"></input></div>
+<div style="margin-top: 4px;">
+	<!-- 1段目: データソース読込バー -->
+	<div style="display: flex; align-items: center; gap: 6px; background-color: #eef; padding: 4px 6px; min-height: 26px;">
+		<select id="loadSourceMode" onchange="changeLoadSourceMode()" style="font-weight: bold; font-size: 11px; height: 22px;">
+			<option value="file">読込: ファイル (CSV/TSV/GeoJSON)</option>
+			<option value="url">読込: 外部URL (CSV)</option>
+			<option value="sample">読込: サンプル</option>
+		</select>
+
+		<span id="loadFilePanel" style="display: inline-flex; align-items: center; gap: 6px;">
+			<input style="font-weight:bold; font-size:11px;" type="file" onchange="loadUnifiedFile(event)" name="select" id="fileLoadInputUI" accept=".csv,.tsv,.txt,.text,.geojson,.json"></input>
+			<span style="font-size: 10px; color: #555;">(GeoJSONはPointのみ抽出)</span>
+		</span>
+
+		<span id="loadUrlPanel" style="display: none; flex: 1; align-items: center; gap: 4px;">
+			<input type="text" id="csvInetUrlInput" placeholder="外部CSVのURLを入力 (https://...)" style="flex: 1; min-width: 320px; font-size: 11px;"></input>
+			<input type="button" value="Load" onclick="loadCsvFromUrl()" style="font-size: 11px;"></input>
+		</span>
+
+		<span id="loadSamplePanel" style="display: none; align-items: center; gap: 4px;">
+			<input type="button" onclick="loadSampleCsv('pref')" value="都道府県庁CSV" style="font-size:10px;"></input>
+			<input type="button" onclick="loadSampleCsv('geocoder')" value="ジオコーダテスト用CSV" style="font-size:10px;"></input>
+			<input type="button" onclick="loadSampleCsv('mountain')" value="主な山のCSV" style="font-size:10px;"></input>
+		</span>
+	</div>
+
+	<!-- 2段目: ステータス・補助機能・参照画像バー -->
+	<div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; min-height: 24px; padding: 0 2px;">
+		<div style="display: flex; align-items: center; gap: 6px;">
+			<input id="Tsv2CsvBtn" type="button" onclick="Tsv2Csv()" value="TSV⇒CSV" style="font-size: 10px;"></input>
+			<span id="csvStatus" style="line-height: 14px; font-size: 11px;"></span>
+		</div>
+		<span id="imagesLoadUIspan" style="font-size:11px;display:none">参照画像群<span style="font-size:9px">(optional)</span>:<input type="file" name="select" id="imagesLoadUI" multiple="true" accept="image/*" style="font-size:10px"></input></span>
 	</div>
 </div>
 
